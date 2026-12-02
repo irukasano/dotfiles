@@ -34,7 +34,13 @@ set -eu
 printf '%s\n' "$*" >>"$TEST_DIR/native-gh.log"
 
 if [ "$1" = auth ] && [ "$2" = login ]; then
-    : >"$TEST_DIR/native-authenticated"
+    printf '%s\n' fixture-user >"$TEST_DIR/native-authenticated"
+    exit 0
+fi
+if [ "$1" = auth ] && [ "$2" = status ]; then
+    if [ -e "$TEST_DIR/native-authenticated" ]; then
+        cat "$TEST_DIR/native-authenticated"
+    fi
     exit 0
 fi
 if [ "$1" = auth ] && [ "$2" = token ]; then
@@ -49,7 +55,13 @@ if [ "$1" = api ] && [ "$2" = user ]; then
     exit 0
 fi
 if [ "$1" = auth ] && [ "$2" = logout ]; then
-    rm -f "$TEST_DIR/native-authenticated"
+    user=$6
+    if [ "$user" = fixture-user ]; then
+        rm -f "$TEST_DIR/native-authenticated"
+    else
+        grep -v -x "$user" "$TEST_DIR/native-authenticated" >"$TEST_DIR/remaining-users" || true
+        mv "$TEST_DIR/remaining-users" "$TEST_DIR/native-authenticated"
+    fi
     exit 0
 fi
 exit 1
@@ -130,27 +142,50 @@ run_preconditions() {
 }
 
 run_existing_native_auth() {
-    test_dir="$tmp_dir/existing-native-auth"
+    test_dir="$tmp_dir/declined-native-auth"
     mkdir "$test_dir"
     make_fixture "$test_dir"
-    : >"$test_dir/native-authenticated"
+    printf '%s\n' old-user >"$test_dir/native-authenticated"
 
     if env -u GH_TOKEN PATH="$test_dir/bin:$PATH" TEST_DIR="$test_dir" HOME="$test_dir/home" \
         PASSWORD_STORE_DIR="$test_dir/password-store" "$test_dir/pass-sync" \
         >"$test_dir/stdout" 2>"$test_dir/stderr"; then
-        echo 'expected sync to reject existing native gh authentication' >&2
+        echo 'expected sync to stop without y approval' >&2
         exit 1
     fi
-    assert_contains '既存認証' "$test_dir/stderr"
+    assert_contains '既存認証をすべて削除します' "$test_dir/stderr"
     if grep -F 'auth login' "$test_dir/native-gh.log" >/dev/null; then
-        echo 'did not expect native gh login with existing authentication' >&2
+        echo 'did not expect native gh login after declined approval' >&2
         exit 1
     fi
+    assert_not_contains 'auth logout' "$test_dir/native-gh.log"
+    assert_contains old-user "$test_dir/native-authenticated"
     test ! -e "$test_dir/pass.log"
+}
+
+run_existing_native_auth_approved() {
+    test_dir="$tmp_dir/approved-native-auth"
+    mkdir "$test_dir"
+    make_fixture "$test_dir"
+    printf '%s\n' old-user another-user >"$test_dir/native-authenticated"
+
+    if ! printf 'y\n' | env -u GH_TOKEN PATH="$test_dir/bin:$PATH" TEST_DIR="$test_dir" HOME="$test_dir/home" \
+        PASSWORD_STORE_DIR="$test_dir/password-store" "$test_dir/pass-sync" \
+        >"$test_dir/stdout" 2>"$test_dir/stderr"; then
+        cat "$test_dir/stderr" >&2
+        exit 1
+    fi
+
+    assert_contains 'auth logout --hostname github.com --user old-user' "$test_dir/native-gh.log"
+    assert_contains 'auth logout --hostname github.com --user another-user' "$test_dir/native-gh.log"
+    assert_contains 'auth login --hostname github.com --web' "$test_dir/native-gh.log"
+    assert_contains 'pull-with-token' "$test_dir/pass.log"
+    test ! -e "$test_dir/native-authenticated"
 }
 
 run_success
 run_pull_failure_keeps_native_auth
 run_preconditions
 run_existing_native_auth
+run_existing_native_auth_approved
 echo 'pass-sync tests passed'

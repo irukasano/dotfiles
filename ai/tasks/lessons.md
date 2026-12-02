@@ -263,3 +263,15 @@
 - Rule: 既存のキー操作への追加依頼では、キー動作そのものの変更と、そのキーで開くメニューへの選択肢追加を混同しない。起動キーと対象 UI を確認し、実際の設定構造に合わせて変更範囲を決める。
 - Scope: Yazi、キーバインド、対話式 opener メニュー、要件確認
 - Review: `ai/tasks/todo/2026-11-25-09-35-32-yazi-alt-enter-copy-path.md#2026-11-25-0935-yazi-shiftenter-メニューに-copy-path-を追加`
+## 同期時の失効認証を保持前提にしない
+
+- ID: `3fba91d2-75cf-439e-9feb-5832f36dc2f5`
+- Rule: 他環境で更新された認証情報を同期する CLI の障害対応では、現在環境の保存済み認証が失効していると確認できた場合、その保持を前提に復旧設計を選ばない。利用者の同期運用を確認してから削除と再認証の手順を決める。
+- Scope: GitHub CLI、password-store、pass-sync、認証同期、失効 token
+- Review: `ai/tasks/todo/2026-12-02-10-45-19-pass-sync-existing-auth.md#2026-12-02-1045--pass-sync-の既存認証による停止`
+## 対話認証は手元実行を案内する
+
+- ID: `e45aad77-095a-487c-bb53-60e5252b12b8`
+- Rule: ブラウザでのデバイスコード入力が必要な CLI を代理実行し、利用者が自分の端末で同じコマンドを実行できる場合、長時間の認証待機を続けず、手元実行のコマンドと必要な入力を簡潔に案内する。
+- Scope: GitHub CLI、device authentication、対話 CLI、代理実行、運用案内
+- Review: `ai/tasks/todo/2026-12-02-10-45-19-pass-sync-existing-auth.md#2026-12-02-1045--pass-sync-の既存認証による停止`

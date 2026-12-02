@@ -29,8 +29,19 @@ if ! command -v pass >/dev/null 2>&1; then
     die 'pass コマンドが必要です'
 fi
 
-if /usr/bin/gh auth token --hostname "$github_host" >/dev/null 2>&1; then
-    die "native gh に $github_host の既存認証があります。既存認証は変更しません"
+existing_users=$(/usr/bin/gh auth status --hostname "$github_host" --json hosts --jq '.hosts["github.com"][]?.login' 2>/dev/null) ||
+    die 'native gh の認証一覧を取得できませんでした'
+
+if [ -n "$existing_users" ]; then
+    printf 'pass-sync: native gh の %s の既存認証をすべて削除します。続行しますか？ [y/N] ' "$github_host" >&2
+    answer=''
+    if ! IFS= read -r answer || [ "$answer" != y ]; then
+        die '中止しました'
+    fi
+
+    for existing_user in $existing_users; do
+        /usr/bin/gh auth logout --hostname "$github_host" --user "$existing_user"
+    done
 fi
 
 echo 'pass-sync: GitHub のデバイスコード認証を開始します' >&2
