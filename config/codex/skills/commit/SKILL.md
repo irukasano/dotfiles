@@ -16,4 +16,8 @@ description: 対象変更と検証結果を確認して日本語メッセージ�
 5. 対象リポジトリで `git config --type=bool --get commit.gpgSign` を実行する。実効値が `true` の場合は設定に従って署名付きでcommitし、`false` または未設定の場合は通常どおりcommitする。
 6. 作成したcommitと `git status --short --untracked-files=all` を確認する。範囲や除外の指定がなければ、変更が残っていないことを確認して完了とする。指定があれば、対象の変更がすべてcommitされ、対象外の差分とステージ状態が保持されたことを確認する。コミットIDと最終状態は完了報告にのみ記載する。pushは行わない。
 
-GPG署名に失敗したら、ユーザーに `echo test | gpg --clearsign` の実行を案内し、結果の連絡を待つ。復旧できたら署名付きで再試行する。復旧できない場合や、再試行でも署名に失敗した場合は、エラーを報告し、そのcommitに限って署名なしで進めてよいかユーザーに確認する。明示的な承認を得た場合のみ、Git設定を維持したまま、そのcommitの実行に `--no-gpg-sign` を指定する。
+`commit.gpgSign` が `true` でGPG署名に失敗した場合は、次の順で対応する。署名付きcommitに成功した時点で手順6に進む。
+
+1. 権限昇格と `DISPLAY=:0` の指定を併用して、同じ署名付きcommitを再試行する。
+2. 署名が復旧せず、gpg-agentの設定で `ignore-cache-for-signing` が無効なら、ユーザーに `echo test | gpg --clearsign` の実行を依頼し、結果の連絡を待つ。成功したら手順1と同じ条件で署名付きcommitを再試行する。`ignore-cache-for-signing` が有効なら手順3に進む。
+3. 署名を復旧できなければエラーを報告し、そのcommitに限って署名を省略してよいかユーザーに確認する。明示的な承認を得た場合のみ、Git設定を維持したまま、そのcommitに `--no-gpg-sign` を指定する。
