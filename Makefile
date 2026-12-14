@@ -90,7 +90,7 @@ cargo:
 # tools-all
 #---------------------------------------------------------------------------------#
 .PHONY: tools-all
-tools-all: init python3 grcat leaf dotfiles-repo ## 初期 dotfiles
+tools-all: init python3 grcat leaf batcat dotfiles-repo ## 初期 dotfiles
 #---------------------------------------------------------------------------------#
 # grcat
 #---------------------------------------------------------------------------------#
@@ -106,6 +106,10 @@ grcat:
 .PHONY: leaf
 leaf: ## leaf をインストール
 	curl -fsSL https://leaf.rivolink.mg/install.sh | sh
+
+.PHONY: batcat
+batcat: ## bat パッケージをインストール
+	sudo $(YUM) install -y bat
 
 #---------------------------------------------------------------------------------#
 # searcher
