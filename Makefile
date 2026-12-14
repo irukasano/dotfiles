@@ -90,7 +90,7 @@ cargo:
 # tools-all
 #---------------------------------------------------------------------------------#
 .PHONY: tools-all
-tools-all: init python3 grcat pandoc source-highlight leaf dotfiles-repo ## 初期 dotfiles
+tools-all: init python3 grcat leaf dotfiles-repo ## 初期 dotfiles
 #---------------------------------------------------------------------------------#
 # grcat
 #---------------------------------------------------------------------------------#
@@ -99,20 +99,6 @@ grcat:
 	sudo wget http://kassiopeia.juls.savba.sk/~garabik/software/grc/grc_1.12.orig.tar.gz -O /usr/local/src/grc_1.12.orig.tar.gz
 	cd /usr/local/src; sudo tar xzf grc_1.12.orig.tar.gz
 	cd /usr/local/src/grc-1.12; sudo ./install.sh
-
-#---------------------------------------------------------------------------------#
-# pandoc
-#---------------------------------------------------------------------------------#
-.PHONY: pandoc
-pandoc:
-	sudo $(YUM) install -y pandoc
-
-#---------------------------------------------------------------------------------#
-# source-highlight
-#---------------------------------------------------------------------------------#
-.PHONY: source-highlight
-source-highlight:
-	sudo $(YUM) install -y source-highlight
 
 #---------------------------------------------------------------------------------#
 # leaf
@@ -135,7 +121,7 @@ ag:
 .PHONY: dotfiles-repo
 dotfiles-repo:
 	lesskey ~/dotfiles/.lesskey
-	ls -1 ~/dotfiles/.gitconfig ~/dotfiles/.grcat.mysql ~/dotfiles/.lessfilter ~/dotfiles/.agignore | xargs -I@ sh -c 'ln -sf @ ~/`basename @`'
+	ls -1 ~/dotfiles/.gitconfig ~/dotfiles/.grcat.mysql ~/dotfiles/.agignore | xargs -I@ sh -c 'ln -sf @ ~/`basename @`'
 	cp -p ~/dotfiles/.my.cnf ~/
 
 #---------------------------------------------------------------------------------#

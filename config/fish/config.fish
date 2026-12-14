@@ -50,7 +50,6 @@ set ___fish_git_prompt_char_stashstate '⛛'
 
 set -x LESS "-R -g -j10 --no-init --quit-if-one-screen"
 #set -x LESSOPEN "~/dotfiles/lessopen.sh %s"
-#set -x LESSOPEN "||/usr/bin/src-hilite-lesspipe.sh %s"
 set -x LESSOPEN "||/usr/bin/lesspipe.sh %s"
 #set -x LESSCLOSE "~/dotfiles/lessclose.sh %s %s"
 
