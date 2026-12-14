@@ -333,9 +333,11 @@ codex-gh-mcp: python3 codex-config gh
 .PHONY: codex-settings
 codex-settings:
 	mkdir -p "$$HOME/.codex/skills" "$$HOME/.codex/bin"
+	@set -e; for skill in lesson image-artifacts commit create-hld create-pr \
+		create-red-tests find-document plan review-hld review-source task-workflow; do \
+		ln -sfn "$$HOME/dotfiles/config/codex/skills/$$skill" "$$HOME/.codex/skills/$$skill"; \
+	done
 	ln -sf "$$HOME/dotfiles/config/codex/AGENTS.md" "$$HOME/.codex/AGENTS.md"
-	ln -sfn "$$HOME/dotfiles/config/codex/skills/lesson" "$$HOME/.codex/skills/lesson"
-	ln -sfn "$$HOME/dotfiles/config/codex/skills/image-artifacts" "$$HOME/.codex/skills/image-artifacts"
 	ln -sf "$$HOME/dotfiles/config/codex/bin/codex-lesson" "$$HOME/.codex/bin/codex-lesson"
 
 .PHONY: codex-lesson
