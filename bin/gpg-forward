@@ -1,0 +1,6 @@
+#!/bin/sh
+
+exec /usr/bin/gpg \
+    --homedir "$HOME/.gnupg-forward" \
+    --no-autostart \
+    "$@"

@@ -1,0 +1,10 @@
+[Unit]
+Description=Prepare GPG Agent Forwarding socket directory
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/gpgconf --homedir %h/.gnupg-forward --create-socketdir
+RemainAfterExit=yes
+
+[Install]
+WantedBy=default.target

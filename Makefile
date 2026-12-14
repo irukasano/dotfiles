@@ -31,6 +31,10 @@ gnupg-link:
 	@chmod 700 "$$HOME/.gnupg"
 	ln -snf "$$HOME/dotfiles/config/gnupg/gpg-agent.conf" "$$HOME/.gnupg/gpg-agent.conf"
 
+.PHONY: gpg-forward
+gpg-forward: ## SSH 経由の GPG エージェント転送を設定 (AlmaLinux 9・10)
+	@"$(CURDIR)/bin/setup-gpg-forward.sh"
+
 #---------------------------------------------------------------------------------#
 # scripting runtimes
 #---------------------------------------------------------------------------------#
