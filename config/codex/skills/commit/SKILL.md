@@ -1,6 +1,6 @@
 ---
 name: commit
-description: 対象変更と検証結果を確認して日本語メッセージでcommitする。HLD確定・red確認・実装green・レビュー対応など作業の区切りに使う。
+description: HLD確定や検証完了など、作業の区切りで対象の変更をGitコミットとして記録するために使う。
 ---
 
 # 区切りをcommitする

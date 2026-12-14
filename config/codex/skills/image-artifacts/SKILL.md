@@ -1,6 +1,6 @@
 ---
 name: image-artifacts
-description: Create PNG image artifacts when a visual result will make human review easier, and show how to inspect them with kitty icat.
+description: Use when a visual result would help a human reviewer, to provide a PNG for review.
 ---
 
 # Image artifacts
