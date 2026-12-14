@@ -275,3 +275,15 @@
 - Rule: ブラウザでのデバイスコード入力が必要な CLI を代理実行し、利用者が自分の端末で同じコマンドを実行できる場合、長時間の認証待機を続けず、手元実行のコマンドと必要な入力を簡潔に案内する。
 - Scope: GitHub CLI、device authentication、対話 CLI、代理実行、運用案内
 - Review: `ai/tasks/todo/2026-12-02-10-45-19-pass-sync-existing-auth.md#2026-12-02-1045--pass-sync-の既存認証による停止`
+## エージェントが実行したコマンドのエラーは自分で採取する
+
+- ID: `e7583db0-1496-4743-85d0-df9484ffab13`
+- Rule: エージェント側で実行されたコマンドの stderr をユーザーが参照できない場合は、参照可能な実行記録を確認するか、同じ実行環境で副作用のない最小再現を行い stderr を採取する。過去の実行と再現結果は区別する。
+- Scope: Codex、CLI 診断、サンドボックス、ユーザーから見えない実行結果
+- Review: `ai/tasks/todo/2026-12-14-15-10-31-gpg-pinentry-diagnosis.md#2026-12-14 15:13 : Codex 側で GPG エラーを採取`
+## GTK による GPG 署名は agent 接続と表示先を別々に確認する
+
+- ID: `bf44b047-63ce-4833-a06b-598cb4d9b8e5`
+- Rule: サンドボックス内で失敗した GPG 署名を承認済みの昇格実行で再検証するときは、ホストの gpg-agent に接続できることと、GTK pinentry 用の X ディスプレイに接続できることを別々に確認する。DISPLAY が欠けている場合は利用できる表示先を確認して渡し、まず commit を作らないテスト署名で検証する。
+- Scope: Codex、サンドボックス、GPG 署名、gpg-agent、pinentry-gtk-2、X11
+- Review: `ai/tasks/todo/2026-12-14-15-10-31-gpg-pinentry-diagnosis.md#2026-12-14 15:14 : 昇格後の署名確認`
