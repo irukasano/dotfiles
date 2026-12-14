@@ -1,4 +1,5 @@
 YUM ?= dnf
+LINK_SAFE := $(CURDIR)/bin/link-safe.sh
 
 NVM_DIR             := $(HOME)/.nvm
 NVM_SH              := $(NVM_DIR)/nvm.sh
@@ -29,7 +30,7 @@ init:
 gnupg-link:
 	@mkdir -p "$$HOME/.gnupg"
 	@chmod 700 "$$HOME/.gnupg"
-	ln -snf "$$HOME/dotfiles/config/gnupg/gpg-agent.conf" "$$HOME/.gnupg/gpg-agent.conf"
+	"$(LINK_SAFE)" "$$HOME/dotfiles/config/gnupg/gpg-agent.conf" "$$HOME/.gnupg/gpg-agent.conf"
 
 .PHONY: gpg-forward
 gpg-forward: ## SSH 経由の GPG エージェント転送を設定 (AlmaLinux 9・10)
@@ -129,7 +130,9 @@ ag:
 .PHONY: dotfiles-repo
 dotfiles-repo:
 	lesskey ~/dotfiles/.lesskey
-	ls -1 ~/dotfiles/.gitconfig ~/dotfiles/.grcat.mysql ~/dotfiles/.agignore | xargs -I@ sh -c 'ln -sf @ ~/`basename @`'
+	@set -e; for file in .gitconfig .grcat.mysql .agignore; do \
+		"$(LINK_SAFE)" "$$HOME/dotfiles/$$file" "$$HOME/$$file"; \
+	done
 	cp -p ~/dotfiles/.my.cnf ~/
 
 #---------------------------------------------------------------------------------#
@@ -159,9 +162,9 @@ endif
 gh:
 	sudo $(YUM) install -y gh
 	@mkdir -p $$HOME/bin
-	ln -sf $(PWD)/bin/gh $(HOME)/bin/gh
-	ln -sf $(PWD)/bin/rg-gh-pr.sh $(HOME)/bin/rg-gh-pr.sh
-	ln -sf $(PWD)/bin/gh-pr-create.sh $(HOME)/bin/gh-pr-create.sh
+	"$(LINK_SAFE)" "$(PWD)/bin/gh" "$(HOME)/bin/gh"
+	"$(LINK_SAFE)" "$(PWD)/bin/rg-gh-pr.sh" "$(HOME)/bin/rg-gh-pr.sh"
+	"$(LINK_SAFE)" "$(PWD)/bin/gh-pr-create.sh" "$(HOME)/bin/gh-pr-create.sh"
 	@git config --file "$$HOME/.gitconfig.local" --unset-all credential.https://github.com.helper >/dev/null 2>&1 || true
 	@git config --file "$$HOME/.gitconfig.local" --add credential.https://github.com.helper ""
 	@git config --file "$$HOME/.gitconfig.local" --add credential.https://github.com.helper "!$$HOME/bin/gh auth git-credential"
@@ -180,7 +183,7 @@ fzf:
 	@if [ ! -x "$$HOME/.fzf/bin/fzf" ]; then \
 		$$HOME/.fzf/install --bin; \
 	fi
-	@command -v fzf >/dev/null 2>&1 || sudo ln -sf $$HOME/.fzf/bin/fzf /usr/local/bin/fzf
+	@command -v fzf >/dev/null 2>&1 || "$(LINK_SAFE)" --sudo "$$HOME/.fzf/bin/fzf" "/usr/local/bin/fzf"
 
 #---------------------------------------------------------------------------------#
 # fish-all
@@ -196,7 +199,7 @@ starship:
 		curl -sS https://starship.rs/install.sh | sh; \
 	fi
 	@mkdir -p $$HOME/.config
-	ln -sf $(PWD)/config/starship.toml $(HOME)/.config/starship.toml
+	"$(LINK_SAFE)" "$(PWD)/config/starship.toml" "$(HOME)/.config/starship.toml"
 
 .PHONY: fish
 fish:
@@ -205,17 +208,19 @@ fish:
 .PHONY: fish-link
 fish-link:
 	@mkdir -p $$HOME/.config/fish
-	@ln -sf "$$HOME/dotfiles/config/fish/config.fish"  "$$HOME/.config/fish/config.fish"
+	@"$(LINK_SAFE)" "$$HOME/dotfiles/config/fish/config.fish" "$$HOME/.config/fish/config.fish"
 	@host="$$(hostname -s)"; \
-	ln -sf "$(HOME)/dotfiles/config/fish/config-$$host.fish" "$(HOME)/.config/fish/config-$$host.fish"
-	@ln -sf "$$HOME/dotfiles/config/fish/fish_plugins" "$$HOME/.config/fish/fish_plugins"
+	if [ -e "$(HOME)/dotfiles/config/fish/config-$$host.fish" ]; then \
+		"$(LINK_SAFE)" "$(HOME)/dotfiles/config/fish/config-$$host.fish" "$(HOME)/.config/fish/config-$$host.fish"; \
+	fi
+	@"$(LINK_SAFE)" "$$HOME/dotfiles/config/fish/fish_plugins" "$$HOME/.config/fish/fish_plugins"
 	@# 自作 functions がある場合のみ、ファイル単位でリンク（生成物混入を避ける）
-	@if [ -d "$$HOME/dotfiles/config/fish/functions" ]; then \
+	@set -e; if [ -d "$$HOME/dotfiles/config/fish/functions" ]; then \
 	  mkdir -p "$$HOME/.config/fish/functions"; \
 	  for f in "$$HOME"/dotfiles/config/fish/functions/*.fish; do \
 	    [ -e "$$f" ] || continue; \
 	    bn=$$(basename "$$f"); \
-	    ln -snf "$$f" "$$HOME/.config/fish/functions/$$bn"; \
+	    "$(LINK_SAFE)" "$$f" "$$HOME/.config/fish/functions/$$bn"; \
 	  done; \
 	fi
 
@@ -264,8 +269,8 @@ nvim-settings-repo:
 	else \
 		git clone https://github.com/irukasano/init.vim "$$HOME/.config/nvim"; \
 	fi
-	ln -snf "$$HOME/.config/nvim/init.vim" "$$HOME/.vimrc"
-	ln -snf "$$HOME/.config/nvim/coc-settings.json" "$$HOME/.vim/coc-settings.json"
+	"$(LINK_SAFE)" "$$HOME/.config/nvim/init.vim" "$$HOME/.vimrc"
+	"$(LINK_SAFE)" "$$HOME/.config/nvim/coc-settings.json" "$$HOME/.vim/coc-settings.json"
 
 #---------------------------------------------------------------------------------#
 # codex-all
@@ -281,7 +286,7 @@ codex: nodejs
 	cd "$$HOME"; \
 	npm install -g @openai/codex; \
 	mkdir -p "$$HOME/bin"; \
-	ln -sf "$$HOME/dotfiles/bin/codex-with-gh" "$$HOME/bin/codex-with-gh"
+	"$(LINK_SAFE)" "$$HOME/dotfiles/bin/codex-with-gh" "$$HOME/bin/codex-with-gh"
 
 .PHONY: codex-config
 codex-config:
@@ -343,10 +348,10 @@ codex-settings:
 	mkdir -p "$$HOME/.codex/skills" "$$HOME/.codex/bin"
 	@set -e; for skill in lesson image-artifacts commit create-hld create-pr \
 		create-red-tests find-document plan review-hld review-source task-workflow; do \
-		ln -sfn "$$HOME/dotfiles/config/codex/skills/$$skill" "$$HOME/.codex/skills/$$skill"; \
+		"$(LINK_SAFE)" "$$HOME/dotfiles/config/codex/skills/$$skill" "$$HOME/.codex/skills/$$skill"; \
 	done
-	ln -sf "$$HOME/dotfiles/config/codex/AGENTS.md" "$$HOME/.codex/AGENTS.md"
-	ln -sf "$$HOME/dotfiles/config/codex/bin/codex-lesson" "$$HOME/.codex/bin/codex-lesson"
+	"$(LINK_SAFE)" "$$HOME/dotfiles/config/codex/AGENTS.md" "$$HOME/.codex/AGENTS.md"
+	"$(LINK_SAFE)" "$$HOME/dotfiles/config/codex/bin/codex-lesson" "$$HOME/.codex/bin/codex-lesson"
 
 .PHONY: codex-lesson
 codex-lesson: python3 codex-settings ## Codex lesson のローカル検索環境を導入
@@ -368,9 +373,9 @@ tmux: fish-all codex-all osc52 gh git-gtr
 	sudo $(YUM) install -y tmux
 	mkdir -p "$$HOME/.config/tmux"
 	mkdir -p "$$HOME/.tmux/plugins"
-	ln -snf "$$HOME/dotfiles/config/.tmux.conf" "$$HOME/.config/.tmux.conf"
-	ln -snf "$$HOME/dotfiles/config/tmux/tmux.conf" "$$HOME/.config/tmux/tmux.conf"
-	ln -sf "$$HOME/dotfiles/bin/tmux-gh.sh" "$$HOME/bin/tmux-gh.sh"
+	"$(LINK_SAFE)" "$$HOME/dotfiles/config/.tmux.conf" "$$HOME/.config/.tmux.conf"
+	"$(LINK_SAFE)" "$$HOME/dotfiles/config/tmux/tmux.conf" "$$HOME/.config/tmux/tmux.conf"
+	"$(LINK_SAFE)" "$$HOME/dotfiles/bin/tmux-gh.sh" "$$HOME/bin/tmux-gh.sh"
 	if [ ! -d "$$HOME/.tmux/plugins/tpm/.git" ]; then \
 		git clone https://github.com/tmux-plugins/tpm "$$HOME/.tmux/plugins/tpm"; \
 	else \
@@ -386,7 +391,7 @@ osc52:
 	#sudo mkdir -p /usr/local/src
 	#sudo curl -L https://raw.githubusercontent.com/libapps/libapps-mirror/main/hterm/etc/osc52.sh -o /usr/local/src/osc52.sh
 	#sudo chmod +x /usr/local/src/osc52.sh
-	sudo ln -sf "$$HOME/dotfiles/bin/osc52.sh" /usr/local/bin/osc52.sh
+	"$(LINK_SAFE)" --sudo "$$HOME/dotfiles/bin/osc52.sh" "/usr/local/bin/osc52.sh"
 
 #---------------------------------------------------------------------------------#
 # zellij
@@ -401,10 +406,10 @@ zellij: gh git-gtr cargo perl ## zellij multiplexer
 	test ! -e /usr/local/bin/zellij || sudo mv /usr/local/bin/zellij /usr/local/bin/zellij.musl.bak
 	sudo install -m 0755 "$$HOME/.cargo/bin/zellij" /usr/local/bin/zellij
 
-	ln -sf "$$HOME/dotfiles/bin/zellij-worktree.sh" "$$HOME/bin/zellij-worktree.sh"
-	ln -sf "$$HOME/dotfiles/bin/zellij-gh.sh" "$$HOME/bin/zellij-gh.sh"
-	ln -sf "$$HOME/dotfiles/config/zellij/config.kdl" "$$HOME/.config/zellij/config.kdl"
-	ln -sf "$$HOME/dotfiles/config/zellij/layouts/default.kdl" "$$HOME/.config/zellij/layouts/default.kdl"
+	"$(LINK_SAFE)" "$$HOME/dotfiles/bin/zellij-worktree.sh" "$$HOME/bin/zellij-worktree.sh"
+	"$(LINK_SAFE)" "$$HOME/dotfiles/bin/zellij-gh.sh" "$$HOME/bin/zellij-gh.sh"
+	"$(LINK_SAFE)" "$$HOME/dotfiles/config/zellij/config.kdl" "$$HOME/.config/zellij/config.kdl"
+	"$(LINK_SAFE)" "$$HOME/dotfiles/config/zellij/layouts/default.kdl" "$$HOME/.config/zellij/layouts/default.kdl"
 
 	hash -r || true
 	/usr/local/bin/zellij --version
@@ -437,7 +442,7 @@ tig:
 .PHONY: tig-setting
 tig-setting:
 	@mkdir -p "$$HOME/.config/tig"
-	ln -sf "$$HOME/dotfiles/config/tig/config" "$$HOME/.config/tig/config"
+	"$(LINK_SAFE)" "$$HOME/dotfiles/config/tig/config" "$$HOME/.config/tig/config"
 
 #---------------------------------------------------------------------------------#
 # yazi
@@ -455,7 +460,7 @@ yazi: fzf ag ## yazi filer
 
 	# Ubuntu の fd-find は fdfind なので fd に寄せる（存在しない場合のみ）
 	@if command -v fdfind >/dev/null 2>&1 && ! command -v fd >/dev/null 2>&1; then \
-		sudo ln -sf /usr/bin/fdfind /usr/local/bin/fd; \
+		"$(LINK_SAFE)" --sudo "/usr/bin/fdfind" "/usr/local/bin/fd"; \
 	fi
 
 	# yazi (musl) を GitHub Releases から取得
@@ -501,21 +506,21 @@ yazi-settings:
 	git clone https://github.com/yazi-rs/flavors.git ~/.config/yazi/flavors
 	git clone https://github.com/BennyOe/tokyo-night.yazi ~/.config/yazi/flavors/tokyo-night.yazi
 	git clone https://github.com/gosxrgxx/flexoki-light.yazi ~/.config/yazi/flavors/flexoki-light.yazi
-	ln -sf $(PWD)/config/yazi/yazi.toml $(HOME)/.config/yazi/yazi.toml
-	ln -sf $(PWD)/config/yazi/theme.toml $(HOME)/.config/yazi/theme.toml
-	ln -sf $(PWD)/config/yazi/keymap.toml $(HOME)/.config/yazi/keymap.toml
-	ln -sf $(PWD)/config/yazi/vfs.toml $(HOME)/.config/yazi/vfs.toml
-	ln -sf $(PWD)/config/yazi/init.lua $(HOME)/.config/yazi/init.lua
+	"$(LINK_SAFE)" "$(PWD)/config/yazi/yazi.toml" "$(HOME)/.config/yazi/yazi.toml"
+	"$(LINK_SAFE)" "$(PWD)/config/yazi/theme.toml" "$(HOME)/.config/yazi/theme.toml"
+	"$(LINK_SAFE)" "$(PWD)/config/yazi/keymap.toml" "$(HOME)/.config/yazi/keymap.toml"
+	"$(LINK_SAFE)" "$(PWD)/config/yazi/vfs.toml" "$(HOME)/.config/yazi/vfs.toml"
+	"$(LINK_SAFE)" "$(PWD)/config/yazi/init.lua" "$(HOME)/.config/yazi/init.lua"
 
 yazi-plugins: yazi
 	mkdir -p $(HOME)/.config/yazi/plugins
 	mkdir -p $(HOME)/.config/yazi/scripts
-	ln -sfn $(PWD)/config/yazi/plugins/smart-tab.yazi $(HOME)/.config/yazi/plugins/smart-tab.yazi
-	ln -sfn $(PWD)/config/yazi/plugins/svn.yazi $(HOME)/.config/yazi/plugins/svn.yazi
-	ln -sfn $(PWD)/config/yazi/plugins/dirsort.yazi $(HOME)/.config/yazi/plugins/dirsort.yazi
-	ln -sfn $(PWD)/config/yazi/scripts/zip-dir.sh $(HOME)/.config/yazi/scripts/zip-dir.sh
-	ln -sfn $(PWD)/config/yazi/scripts/convert-csv-to-cp932.sh $(HOME)/.config/yazi/scripts/convert-csv-to-cp932.sh
-	ln -sfn $(PWD)/config/yazi/scripts/copy-path.sh $(HOME)/.config/yazi/scripts/copy-path.sh
+	"$(LINK_SAFE)" "$(PWD)/config/yazi/plugins/smart-tab.yazi" "$(HOME)/.config/yazi/plugins/smart-tab.yazi"
+	"$(LINK_SAFE)" "$(PWD)/config/yazi/plugins/svn.yazi" "$(HOME)/.config/yazi/plugins/svn.yazi"
+	"$(LINK_SAFE)" "$(PWD)/config/yazi/plugins/dirsort.yazi" "$(HOME)/.config/yazi/plugins/dirsort.yazi"
+	"$(LINK_SAFE)" "$(PWD)/config/yazi/scripts/zip-dir.sh" "$(HOME)/.config/yazi/scripts/zip-dir.sh"
+	"$(LINK_SAFE)" "$(PWD)/config/yazi/scripts/convert-csv-to-cp932.sh" "$(HOME)/.config/yazi/scripts/convert-csv-to-cp932.sh"
+	"$(LINK_SAFE)" "$(PWD)/config/yazi/scripts/copy-path.sh" "$(HOME)/.config/yazi/scripts/copy-path.sh"
 	@if ! grep -Fqx 'use = "imsi32/yatline"' $(HOME)/.config/yazi/package.toml 2>/dev/null; then ya pkg add imsi32/yatline; fi
 	@if ! grep -Fqx 'use = "yazi-rs/plugins:full-border"' $(HOME)/.config/yazi/package.toml 2>/dev/null; then ya pkg add yazi-rs/plugins:full-border; fi
 	@if ! grep -Fqx 'use = "yazi-rs/plugins:chmod"' $(HOME)/.config/yazi/package.toml 2>/dev/null; then ya pkg add yazi-rs/plugins:chmod; fi
