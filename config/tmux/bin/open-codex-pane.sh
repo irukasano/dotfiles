@@ -35,7 +35,7 @@ main() {
     exit 1
   fi
 
-  codex_pane="$(tmux split-window -h -P -F '#{pane_id}' -p 40 -t "$target_pane" -c "$dir" "$codex_pane_script" "${@:3}")"
+  codex_pane="$(tmux split-window -h -P -F '#{pane_id}' -p 60 -t "$target_pane" -c "$dir" "$codex_pane_script" "${@:3}")"
   tmux select-pane -t "$codex_pane"
 }
 
