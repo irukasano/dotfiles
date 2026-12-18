@@ -27,15 +27,15 @@ is_codex_ancestor() {
 
     while [ "$pid" -gt 0 ] 2>/dev/null; do
         if ! process_row=$(ps -o ppid=,comm= -p "$pid" 2>/dev/null); then
-            return 0
+            return 2
         fi
         if [ -z "$process_row" ]; then
-            return 0
+            return 2
         fi
 
         set -- $process_row
         if [ "$#" -lt 2 ]; then
-            return 0
+            return 2
         fi
         parent_pid=$1
         process_name=$2
@@ -44,15 +44,43 @@ is_codex_ancestor() {
             return 0
         fi
         case "$parent_pid" in
-            ''|*[!0-9]*) return 0 ;;
+            ''|*[!0-9]*) return 2 ;;
         esac
         if [ "$parent_pid" -ge "$pid" ]; then
-            return 0
+            return 2
         fi
         pid=$parent_pid
     done
 
     return 1
+}
+
+token_operation() {
+    label='GitHub トークンの復号'
+    case "${1:-} ${2:-}" in
+        'auth git-credential')
+            printf '%s\n' "${label}（Git 認証）"
+            ;;
+        'issue list'|'issue view'|'issue create'|'issue edit'|'issue comment'|'issue close'|'issue reopen'|\
+        'pr list'|'pr view'|'pr create'|'pr edit'|'pr comment'|'pr diff'|'pr checkout'|'pr review'|'pr checks'|'pr merge'|'pr close'|'pr reopen'|\
+        'repo view'|'repo list'|'repo clone'|'repo create'|'repo edit'|\
+        'run list'|'run view'|'run watch'|'run rerun'|'run cancel'|\
+        'workflow list'|'workflow view'|'workflow run'|'workflow enable'|'workflow disable'|\
+        'release list'|'release view'|'release create'|'release edit'|'release download'|'release upload'|\
+        'auth status'|'auth token'|'search issues'|'search prs'|'search repos'|'search code')
+            printf '%s\n' "${label}（gh $1 $2）"
+            ;;
+        *)
+            case "${1:-}" in
+                api|status)
+                    printf '%s\n' "${label}（gh $1）"
+                    ;;
+                *)
+                    printf '%s\n' "$label"
+                    ;;
+            esac
+            ;;
+    esac
 }
 
 fail_auth() {
@@ -62,15 +90,19 @@ fail_auth() {
         printf 'quit=true\n'
         exit 0
     fi
-    exit 1
+    exit "${2:-1}"
 }
 
 codex_ancestor=0
-if is_codex_ancestor; then
+if [ -n "${CODEX_SESSION_ID:-}${CODEX_THREAD_ID:-}" ] || is_codex_ancestor; then
     codex_ancestor=1
+else
+    if [ "$?" -eq 2 ]; then
+        codex_ancestor=2
+    fi
 fi
 
-if [ "$codex_ancestor" -eq 1 ] && [ -z "${GH_TOKEN:-}" ] && \
+if [ "$codex_ancestor" -ne 0 ] && [ -z "${GH_TOKEN:-}" ] && \
     [ "${1:-}" = "auth" ] && [ "${2:-}" = "update-token" ]; then
     fail_auth 'Codex 配下では GH_TOKEN を設定してください'
 fi
@@ -140,14 +172,31 @@ fi
 ensure_pass
 set_gpg_tty
 
-if [ "$codex_ancestor" -eq 1 ]; then
+show_token() {
+    if [ "$codex_ancestor" -eq 1 ]; then
+        script_path=$(readlink -f -- "$0") || return 1
+        script_dir=${script_path%/*}
+        "$script_dir/gpg-context" decrypt "$(token_operation "$@")"
+    else
+        pass show "$token_name"
+    fi
+}
+
+if [ "$codex_ancestor" -eq 2 ]; then
     PASSWORD_STORE_GPG_OPTS="${PASSWORD_STORE_GPG_OPTS:+$PASSWORD_STORE_GPG_OPTS }--batch --pinentry-mode error"
     export PASSWORD_STORE_GPG_OPTS
 fi
 
-if ! pass show "$token_name" >/dev/null 2>&1; then
-    if [ "$codex_ancestor" -eq 1 ]; then
-        fail_auth "$token_name を Codex の sandbox 内から復号できません。元の gh/Git コマンドを昇格実行で再試行してください（require_escalated）。"
+if token="$(show_token "$@")"; then
+    :
+else
+    result=$?
+    if [ "$codex_ancestor" -eq 1 ] && [ "$result" -eq 77 ]; then
+        fail_auth "$token_name を Codex の sandbox 内から復号できません。元の gh/Git コマンドを昇格実行で再試行してください（require_escalated）。" "$result"
+    fi
+
+    if [ "$codex_ancestor" -ne 0 ]; then
+        fail_auth "$token_name を復号できませんでした。" "$result"
     fi
 
     if [ "$has_tty" -ne 1 ]; then
@@ -156,9 +205,14 @@ if ! pass show "$token_name" >/dev/null 2>&1; then
 
     echo "gh: $token_name が未設定です。これから登録します" >&2
     update_token
+    if token="$(pass show "$token_name")"; then
+        :
+    else
+        fail_auth "$token_name を復号できませんでした。" "$?"
+    fi
 fi
 
-token="$(pass show "$token_name" | head -n 1)"
+token="$(printf '%s\n' "$token" | head -n 1)"
 if [ -z "$token" ]; then
     fail_auth "$token_name からトークンを取得できませんでした"
 fi

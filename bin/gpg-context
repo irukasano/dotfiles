@@ -1,0 +1,269 @@
+#!/usr/bin/env python3
+
+import asyncio
+from contextlib import suppress
+import errno
+import json
+import os
+from pathlib import Path
+import shutil
+import signal
+import stat
+import socket
+import subprocess
+import sys
+import tempfile
+
+
+ASSUAN_MAX_PAYLOAD = 1000
+PERMISSION_DENIED = 77
+
+
+class ContextSetupError(Exception):
+    def __init__(self, message, status=1):
+        super().__init__(message)
+        self.status = status
+
+
+def session_title():
+    session_id = os.environ.get("CODEX_SESSION_ID") or os.environ.get("CODEX_THREAD_ID")
+    if not session_id:
+        return ""
+    codex_home = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
+    try:
+        title = ""
+        with (codex_home / "session_index.jsonl").open(encoding="utf-8", errors="replace") as rows:
+            for row in rows:
+                try:
+                    entry = json.loads(row)
+                except json.JSONDecodeError:
+                    continue
+                if isinstance(entry, dict) and entry.get("id") == session_id:
+                    value = entry.get("thread_name")
+                    title = value if isinstance(value, str) else ""
+        return " ".join(title.split())
+    except OSError:
+        return ""
+
+
+def description_prefix(operation):
+    host = socket.gethostname()
+    if not host.strip():
+        raise ContextSetupError("ホスト名を取得できませんでした")
+    lines = [f"ホスト: {host}", f"操作: {operation}"]
+    if title := session_title():
+        lines.append(f"セッション: {title}")
+
+    def escape(line):
+        clean = "".join(char if char.isprintable() else " " for char in line)
+        return clean.translate(str.maketrans({"%": "%25", "+": "%2B", " ": "%20"}))
+
+    return "%0A".join(map(escape, lines)).encode("utf-8") + b"%0A%0A"
+
+
+def gpg_directory(name, home=None):
+    command = ["gpgconf"]
+    if home is not None:
+        command.extend(["--homedir", str(home)])
+    output = subprocess.check_output([*command, "--list-dirs", name])
+    path = Path(os.fsdecode(output.rstrip(b"\n")))
+    if not path.is_absolute():
+        raise ContextSetupError(f"GnuPG の {name} を取得できませんでした")
+    return path
+
+
+def copy_public_keys(source, home):
+    gpg = ["/usr/bin/gpg", "--batch", "--no-autostart"]
+    environment = os.environ.copy()
+    environment["LC_ALL"] = "C"
+    exported = subprocess.run([*gpg, "--homedir", str(source), "--lock-never", "--export"],
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=environment)
+    if exported.returncode:
+        raise_key_error("公開鍵を取得できませんでした", exported.stderr)
+    keys = exported.stdout
+    if not keys:
+        raise ContextSetupError("GnuPG ホームに公開鍵がありません")
+    result = subprocess.run([*gpg, "--homedir", str(home), "--quiet", "--import"],
+                            input=keys, stderr=subprocess.PIPE, env=environment)
+    if result.returncode:
+        raise_key_error("公開鍵を一時 GnuPG ホームへ読み込めませんでした", result.stderr)
+
+
+def raise_key_error(message, stderr):
+    sys.stderr.buffer.write(stderr)
+    permission_errors = (b"Permission denied", b"Operation not permitted", b"Read-only file system")
+    status = PERMISSION_DENIED if any(error in stderr for error in permission_errors) else 1
+    raise ContextSetupError(message, status)
+
+
+async def send_commands(client, agent, prefix):
+    has_description = False
+    while line := await client.readline():
+        command, _, description = line.rstrip(b"\r\n").partition(b" ")
+        if command.upper() == b"SETKEYDESC":
+            line = b"SETKEYDESC " + prefix + description + b"\n"
+            if len(line) - 1 > ASSUAN_MAX_PAYLOAD:
+                raise ContextSetupError("GPG の説明文が通信上限を超えています")
+            has_description = True
+        elif command.upper() in (b"PKSIGN", b"PKDECRYPT"):
+            if not has_description:
+                raise ContextSetupError("GPG 要求に説明文を付けられませんでした")
+            has_description = False
+        elif command.upper() == b"RESET":
+            has_description = False
+        agent.write(line)
+        await agent.drain()
+
+
+async def send_responses(agent, client):
+    while data := await agent.read(8192):
+        client.write(data)
+        await client.drain()
+
+
+async def run_through_relay(home, target, command, environment, prefix):
+    connections = set()
+    errors = []
+
+    async def relay(client, client_writer):
+        task = asyncio.current_task()
+        connections.add(task)
+        agent_writer = None
+        try:
+            agent, agent_writer = await asyncio.open_unix_connection(target)
+            transfers = [asyncio.create_task(send_commands(client, agent_writer, prefix)),
+                         asyncio.create_task(send_responses(agent, client_writer))]
+            try:
+                done, _ = await asyncio.wait(transfers, return_when=asyncio.FIRST_COMPLETED)
+                for transfer in done:
+                    transfer.result()
+            finally:
+                for transfer in transfers:
+                    transfer.cancel()
+                await asyncio.gather(*transfers, return_exceptions=True)
+        except (OSError, ContextSetupError, ValueError) as error:
+            errors.append(error)
+        finally:
+            if agent_writer is not None:
+                agent_writer.close()
+            client_writer.close()
+            connections.discard(task)
+
+    socket_path = gpg_directory("agent-socket", home)
+    # Bind directly so an existing socket can never be replaced by the relay.
+    listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        listener.bind(os.fspath(socket_path))
+        server = await asyncio.start_unix_server(relay, sock=listener)
+    except BaseException:
+        listener.close()
+        raise
+    process = None
+    loop = asyncio.get_running_loop()
+    task = asyncio.current_task()
+    for signum in (signal.SIGTERM, signal.SIGHUP):
+        loop.add_signal_handler(signum, task.cancel)
+    try:
+        process = await asyncio.create_subprocess_exec(*command, env=environment)
+        result = await process.wait()
+        if errors and result:
+            raise errors[0]
+        return result if result >= 0 else 128 - result
+    finally:
+        server.close()
+        await server.wait_closed()
+        pending = tuple(connections)
+        for connection in pending:
+            connection.cancel()
+        await asyncio.gather(*pending, return_exceptions=True)
+        if process is not None and process.returncode is None:
+            with suppress(ProcessLookupError):
+                process.terminate()
+            try:
+                await asyncio.wait_for(process.wait(), timeout=5)
+            except asyncio.TimeoutError:
+                with suppress(ProcessLookupError):
+                    process.kill()
+                await process.wait()
+        socket_path.unlink(missing_ok=True)
+        for signum in (signal.SIGTERM, signal.SIGHUP):
+            loop.remove_signal_handler(signum)
+
+
+def sign_command(source, home, arguments):
+    command = ["/usr/bin/gpg", "--homedir", str(home)]
+    options = source / "gpg.conf"
+    if options.is_file():
+        command.extend(["--options", str(options)])
+    return [*command, "--no-autostart", *arguments], None
+
+
+def pass_settings():
+    # pass expands PASSWORD_STORE_GPG_OPTS as shell words. Move its possible
+    # homedir override into the source selection, then use the temporary home.
+    arguments = iter(os.environ.get("PASSWORD_STORE_GPG_OPTS", "").split())
+    home = None
+    options = []
+    for argument in arguments:
+        if argument == "--homedir":
+            home = next(arguments, None)
+            if not home:
+                raise ContextSetupError("PASSWORD_STORE_GPG_OPTS の --homedir に値がありません")
+        elif argument.startswith("--homedir="):
+            home = argument.split("=", 1)[1]
+        else:
+            options.append(argument)
+    return gpg_directory("homedir", home), options
+
+
+def decrypt_command(source, home, options):
+    original = source / "gpg.conf"
+    if original.is_file():
+        shutil.copyfile(original, home / "gpg.conf")
+    environment = os.environ.copy()
+    environment["GNUPGHOME"] = str(home)
+    environment["PASSWORD_STORE_GPG_OPTS"] = " ".join([*options, "--no-autostart"])
+    return ["pass", "show", "github/cli-token"], environment
+
+
+def run_context(source, operation, command_factory):
+    target = gpg_directory("agent-socket", source)
+    if not stat.S_ISSOCK(target.stat().st_mode):
+        raise ContextSetupError(f"GnuPG の agent ソケットではありません: {target}")
+
+    with tempfile.TemporaryDirectory(prefix="codex-gpg-") as directory:
+        home = Path(directory).resolve()
+        try:
+            copy_public_keys(source, home)
+            command, environment = command_factory(source, home)
+            return asyncio.run(run_through_relay(home, target, command, environment,
+                                                 description_prefix(operation)))
+        finally:
+            # Only the unique temporary homedir's GnuPG runtime directory is removed.
+            subprocess.run(["gpgconf", "--homedir", str(home), "--remove-socketdir"],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def main(arguments):
+    try:
+        if len(arguments) >= 3 and arguments[0] == "sign":
+            source = gpg_directory("homedir", arguments[1])
+            return run_context(source, "コミット署名", lambda orig, temp: sign_command(orig, temp, arguments[2:]))
+        if len(arguments) == 2 and arguments[0] == "decrypt":
+            source, options = pass_settings()
+            return run_context(source, arguments[1], lambda orig, temp: decrypt_command(orig, temp, options))
+        raise ContextSetupError("GPG の操作が指定されていません")
+    except (ContextSetupError, OSError, subprocess.CalledProcessError, ValueError) as error:
+        purpose = "署名" if arguments[:1] == ["sign"] else "復号"
+        print(f"gpg-context: {purpose}の準備に失敗しました: {error}", file=sys.stderr)
+        if isinstance(error, OSError) and error.errno in (errno.EACCES, errno.EPERM, errno.EROFS):
+            return PERMISSION_DENIED
+        return getattr(error, "status", 1)
+    except (asyncio.CancelledError, KeyboardInterrupt):
+        return 130
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
+
+

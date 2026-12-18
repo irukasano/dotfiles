@@ -13,7 +13,7 @@ done
 
 case "${TEST_PROCESS_KIND:-other}" in
     codex)
-        printf '%s\n' '1 codex'
+        printf '%s\n' '0 codex'
         ;;
     codex-grandparent)
         count=0
@@ -23,9 +23,9 @@ case "${TEST_PROCESS_KIND:-other}" in
         count=$((count + 1))
         printf '%s\n' "$count" >"$TEST_PS_STATE"
         if [ "$count" -eq 1 ]; then
-            printf '%s\n' '22 sh'
+            printf '%s\n' '1 sh'
         else
-            printf '%s\n' '1 codex'
+            printf '%s\n' '0 codex'
         fi
         ;;
     codex-pid1)

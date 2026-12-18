@@ -13,7 +13,7 @@ description: HLD確定や検証完了など、作業の区切りで対象の変�
 2. 区切り、検証結果、未確認範囲を同じタスクの `## Review` に記録してからstageする。対象はパスやhunkで明示し、明示された範囲外や除外対象の差分とステージ状態を保持する。対象と対象外の差分を区別できない場合は停止して状況を報告する。
 3. commit直前に実際のcommit対象差分を確認する。indexに対象外の変更がある場合は、そのステージ状態を保持しながら対象だけをcommitできる方法を使う。同一ファイル内の対象外の差分も保持できることを確認してから実行する。
 4. メッセージは `種別 #issue番号 日本語件名`。例: `feat #123 週次OS自動更新を追加`。issueなしは `docs 開発フローのHLDを確定` のように番号を省略する。コロン/末尾括弧は付けず、必要な本文も日本語にする。
-5. 対象リポジトリで `git config --type=bool --get commit.gpgSign` を実行する。実効値が `true` の場合は、このスキルに同梱した `scripts/signed-commit` に通常の `git commit` の引数を渡す（例 `~/.codex/skills/commit/scripts/signed-commit -m '件名'`）。GPG 転送で署名する場合、スクリプトがローカルの入力画面にホスト名・操作名・取得できた場合のセッション名を添える。`false` または未設定の場合は通常どおりcommitする。
+5. 対象リポジトリで `git config --type=bool --get commit.gpgSign` を実行する。実効値が `true` の場合は、このスキルに同梱した `scripts/signed-commit` に通常の `git commit` の引数を渡す（例 `~/.codex/skills/commit/scripts/signed-commit -m '件名'`）。OpenPGP の標準 GPG または GPG 転送で署名する場合、スクリプトが入力画面にホスト名・操作名・取得できた場合のセッション名を添える。`false` または未設定の場合は通常どおりcommitする。
 6. 作成したcommitと `git status --short --untracked-files=all` を確認する。範囲や除外の指定がなければ、変更が残っていないことを確認して完了とする。指定があれば、対象の変更がすべてcommitされ、対象外の差分とステージ状態が保持されたことを確認する。コミットIDと最終状態は完了報告にのみ記載する。pushは行わない。
 
 `commit.gpgSign` が `true` でGPG署名に失敗した場合は、次の順で対応する。署名付きcommitに成功した時点で手順6に進む。

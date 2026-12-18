@@ -30,19 +30,15 @@ is_github_origin_repo() {
 }
 
 main() {
-  local exit_code codex_launcher
+  local exit_code
+  local -a codex_options=()
 
-  codex_launcher="codex"
   if is_github_origin_repo; then
-    codex_launcher="$HOME/dotfiles/bin/codex-with-gh"
+    codex_options+=(--no-daemon)
   fi
 
-  if [[ "$codex_launcher" == */* ]] && [[ ! -x "$codex_launcher" ]]; then
-    echo "Error: '$codex_launcher' is required." >&2
-    exit 1
-  fi
   set +e
-  "$codex_launcher" "$@"
+  codex "${codex_options[@]}" "$@"
   exit_code=$?
   set -e
 

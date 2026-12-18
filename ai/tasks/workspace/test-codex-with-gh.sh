@@ -38,10 +38,11 @@ assert_equals 'unset' "$success_dir/codex-unrelated-secret"
 assert_equals 'unset' "$success_dir/codex-ssh-auth-sock"
 assert_equals 'ja_JP.UTF-8' "$success_dir/codex-lang"
 assert_equals 'tty' "$success_dir/codex-stdin"
-assert_equals '-c' "$success_dir/codex-args"
-if [ "$(sed -n '2p' "$success_dir/codex-args")" != 'shell_environment_policy.inherit="all"' ] || \
-    [ "$(sed -n '3p' "$success_dir/codex-args")" != '--model' ] || \
-    [ "$(sed -n '4p' "$success_dir/codex-args")" != 'test-model' ]; then
+assert_equals '--no-daemon' "$success_dir/codex-args"
+if [ "$(sed -n '2p' "$success_dir/codex-args")" != '-c' ] || \
+    [ "$(sed -n '3p' "$success_dir/codex-args")" != 'shell_environment_policy.inherit="all"' ] || \
+    [ "$(sed -n '4p' "$success_dir/codex-args")" != '--model' ] || \
+    [ "$(sed -n '5p' "$success_dir/codex-args")" != 'test-model' ]; then
     echo 'expected Codex arguments to be preserved' >&2
     exit 1
 fi

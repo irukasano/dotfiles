@@ -1,22 +1,15 @@
 #!/usr/bin/env python3
 
-import asyncio
-from contextlib import suppress
-import json
 import os
 from pathlib import Path
 import shutil
-import signal
-import socket
 import subprocess
 import sys
-import tempfile
 
 
 GIT_PID = "CODEX_SIGNED_COMMIT_GIT_PID"
 GPG_PROGRAM = "CODEX_SIGNED_COMMIT_GPG_PROGRAM"
 FORWARD_HOME = Path.home() / ".gnupg-forward"
-ASSUAN_MAX_PAYLOAD = 1000
 
 
 class SigningSetupError(Exception):
@@ -44,19 +37,20 @@ def git_settings():
     return settings
 
 
-def uses_forwarding(program):
+def is_forward_program(program):
     executable = shutil.which(program)
-    if Path(program).name == "gpg-forward" or (
+    return Path(program).name == "gpg-forward" or bool(
         executable and Path(executable).resolve().name == "gpg-forward"
-    ):
-        return True
+    )
 
-    configured_home = os.environ.get("GNUPGHOME")
+
+def uses_context(program):
+    if is_forward_program(program):
+        return True
+    executable = shutil.which(program)
     return bool(
         executable
         and Path(executable).resolve() == Path("/usr/bin/gpg").resolve()
-        and configured_home
-        and Path(configured_home).resolve() == FORWARD_HOME.resolve()
     )
 
 
@@ -69,7 +63,7 @@ def run_commit(arguments):
 
     settings = git_settings()
     program = settings.get("gpg.program", "gpg")
-    if settings.get("gpg.format", "openpgp") == "openpgp" and uses_forwarding(program):
+    if settings.get("gpg.format", "openpgp") == "openpgp" and uses_context(program):
         environment = os.environ.copy()
         environment[GIT_PID] = str(os.getpid())
         environment[GPG_PROGRAM] = program
@@ -77,160 +71,6 @@ def run_commit(arguments):
         command[1:1] = ["-c", f"gpg.openpgp.program={signer}"]
         os.execvpe(command[0], command, environment)
     os.execvp(command[0], command)
-
-
-def session_title():
-    session_id = os.environ.get("CODEX_SESSION_ID") or os.environ.get("CODEX_THREAD_ID")
-    if not session_id:
-        return ""
-    codex_home = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
-    try:
-        title = ""
-        with (codex_home / "session_index.jsonl").open(encoding="utf-8", errors="replace") as rows:
-            for row in rows:
-                try:
-                    entry = json.loads(row)
-                except json.JSONDecodeError:
-                    continue
-                if isinstance(entry, dict) and entry.get("id") == session_id:
-                    value = entry.get("thread_name")
-                    title = value if isinstance(value, str) else ""
-        return " ".join(title.split())
-    except OSError:
-        return ""
-
-
-def description_prefix():
-    host = socket.gethostname()
-    if not host.strip():
-        raise SigningSetupError("ホスト名を取得できませんでした")
-    lines = [f"ホスト: {host}", "操作: コミット署名"]
-    if title := session_title():
-        lines.append(f"セッション: {title}")
-
-    def escape(line):
-        clean = "".join(char if char.isprintable() else " " for char in line)
-        return clean.translate(str.maketrans({"%": "%25", "+": "%2B", " ": "%20"}))
-
-    return "%0A".join(map(escape, lines)).encode("utf-8") + b"%0A%0A"
-
-
-def agent_socket(home):
-    output = subprocess.check_output(["gpgconf", "--homedir", str(home), "--list-dirs", "agent-socket"])
-    path = Path(os.fsdecode(output.rstrip(b"\n")))
-    if not path.is_absolute():
-        raise SigningSetupError("gpg-agent ソケットのパスを取得できませんでした")
-    return path
-
-
-def copy_public_keys(home):
-    gpg = ["/usr/bin/gpg", "--batch", "--no-autostart"]
-    keys = subprocess.check_output([*gpg, "--homedir", str(FORWARD_HOME), "--lock-never", "--export"])
-    if not keys:
-        raise SigningSetupError("GPG 転送用ホームに公開鍵がありません")
-    result = subprocess.run([*gpg, "--homedir", str(home), "--quiet", "--import"],
-                            input=keys, stderr=subprocess.PIPE)
-    if result.returncode:
-        sys.stderr.buffer.write(result.stderr)
-        raise SigningSetupError("公開鍵を一時 GnuPG ホームへ読み込めませんでした")
-
-
-async def send_commands(client, agent, prefix):
-    has_description = False
-    while line := await client.readline():
-        command, _, description = line.rstrip(b"\r\n").partition(b" ")
-        if command.upper() == b"SETKEYDESC":
-            line = b"SETKEYDESC " + prefix + description + b"\n"
-            if len(line) - 1 > ASSUAN_MAX_PAYLOAD:
-                raise SigningSetupError("署名の説明文が GnuPG の通信上限を超えています")
-            has_description = True
-        elif command.upper() == b"PKSIGN":
-            if not has_description:
-                raise SigningSetupError("署名要求に説明文を付けられませんでした")
-            has_description = False
-        elif command.upper() == b"RESET":
-            has_description = False
-        agent.write(line)
-        await agent.drain()
-
-
-async def send_responses(agent, client):
-    while data := await agent.read(8192):
-        client.write(data)
-        await client.drain()
-
-
-async def sign_through_relay(home, target, arguments, prefix):
-    connections = set()
-    errors = []
-
-    async def relay(client, client_writer):
-        task = asyncio.current_task()
-        connections.add(task)
-        agent_writer = None
-        try:
-            agent, agent_writer = await asyncio.open_unix_connection(target)
-            transfers = [asyncio.create_task(send_commands(client, agent_writer, prefix)),
-                         asyncio.create_task(send_responses(agent, client_writer))]
-            try:
-                done, _ = await asyncio.wait(transfers, return_when=asyncio.FIRST_COMPLETED)
-                for transfer in done:
-                    transfer.result()
-            finally:
-                for transfer in transfers:
-                    transfer.cancel()
-                await asyncio.gather(*transfers, return_exceptions=True)
-        except (OSError, SigningSetupError, ValueError) as error:
-            errors.append(error)
-        finally:
-            if agent_writer is not None:
-                agent_writer.close()
-            client_writer.close()
-            connections.discard(task)
-
-    socket_path = agent_socket(home)
-    # Bind directly so an existing socket can never be replaced by the relay.
-    listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    try:
-        listener.bind(os.fspath(socket_path))
-        server = await asyncio.start_unix_server(relay, sock=listener)
-    except BaseException:
-        listener.close()
-        raise
-    process = None
-    loop = asyncio.get_running_loop()
-    task = asyncio.current_task()
-    for signum in (signal.SIGTERM, signal.SIGHUP):
-        loop.add_signal_handler(signum, task.cancel)
-    try:
-        command = ["/usr/bin/gpg", "--homedir", str(home)]
-        options = FORWARD_HOME / "gpg.conf"
-        if options.is_file():
-            command.extend(["--options", str(options)])
-        process = await asyncio.create_subprocess_exec(*command, "--no-autostart", *arguments)
-        result = await process.wait()
-        if errors and result:
-            raise SigningSetupError(str(errors[0]))
-        return result if result >= 0 else 128 - result
-    finally:
-        server.close()
-        await server.wait_closed()
-        pending = tuple(connections)
-        for connection in pending:
-            connection.cancel()
-        await asyncio.gather(*pending, return_exceptions=True)
-        if process is not None and process.returncode is None:
-            with suppress(ProcessLookupError):
-                process.terminate()
-            try:
-                await asyncio.wait_for(process.wait(), timeout=5)
-            except asyncio.TimeoutError:
-                with suppress(ProcessLookupError):
-                    process.kill()
-                await process.wait()
-        socket_path.unlink(missing_ok=True)
-        for signum in (signal.SIGTERM, signal.SIGHUP):
-            loop.remove_signal_handler(signum)
 
 
 def sign(arguments):
@@ -244,19 +84,18 @@ def sign(arguments):
     if not shutil.which(program):
         raise SigningSetupError("Git が指定した署名プログラムが見つかりません")
 
-    target = agent_socket(FORWARD_HOME)
-    if not target.is_socket():
-        raise SigningSetupError(f"GPG 転送ソケットが見つかりません: {target}")
+    if is_forward_program(program):
+        home = FORWARD_HOME
+    else:
+        output = subprocess.check_output(["gpgconf", "--list-dirs", "homedir"])
+        home = Path(os.fsdecode(output.rstrip(b"\n")))
+        if not home.is_absolute():
+            raise SigningSetupError("GnuPG ホームを取得できませんでした")
 
-    with tempfile.TemporaryDirectory(prefix="codex-sign-") as directory:
-        home = Path(directory).resolve()
-        try:
-            copy_public_keys(home)
-            return asyncio.run(sign_through_relay(home, target, arguments, description_prefix()))
-        finally:
-            # GnuPG can create a hashed runtime directory for this temporary home.
-            subprocess.run(["gpgconf", "--homedir", str(home), "--remove-socketdir"],
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    # The installed skill directory is linked to this dotfiles checkout.
+    repo_root = Path(__file__).resolve().parents[5]
+    helper = repo_root / "bin/gpg-context"
+    os.execv(str(helper), [str(helper), "sign", str(home), *arguments])
 
 
 def main():
@@ -267,7 +106,7 @@ def main():
     except (SigningSetupError, OSError, subprocess.CalledProcessError) as error:
         print(f"signed-commit: 署名の準備に失敗しました: {error}", file=sys.stderr)
         return 1
-    except (asyncio.CancelledError, KeyboardInterrupt):
+    except KeyboardInterrupt:
         return 130
 
 

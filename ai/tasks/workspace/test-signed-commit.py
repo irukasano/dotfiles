@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 
-"""Exercise the signed-commit helper with temporary keys and a Pinentry stub."""
+"""Exercise contextual signing/decryption with temporary keys and a Pinentry stub."""
 
 import concurrent.futures
 import json
@@ -14,6 +14,7 @@ import tempfile
 
 REPO = Path(__file__).resolve().parents[3]
 HELPER = REPO / "config/codex/skills/commit/scripts/signed-commit"
+GPG_CONTEXT = REPO / "bin/gpg-context"
 GPG_FORWARD = REPO / "bin/gpg-forward"
 GPG = shutil.which("gpg")
 GPGCONF = shutil.which("gpgconf")
@@ -21,6 +22,8 @@ GIT = shutil.which("git")
 PASSPHRASE = "fixture-passphrase"
 SESSION_ID = "fixture-session"
 SESSION_TITLE = "Fixture title + 100% 日本語"
+FIXTURE_TOKEN = b"fixture-github-token\n"
+DECRYPT_OPERATION = "GitHub トークンの復号（gh issue view）"
 
 
 def run(args, env, cwd=None, data=None, check=True):
@@ -37,8 +40,12 @@ def run(args, env, cwd=None, data=None, check=True):
 
 
 def fixture_environment(root):
-    env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
-    for name in ("GNUPGHOME", "GPG_AGENT_INFO", "GPG_TTY", "CODEX_SESSION_ID", "CODEX_THREAD_ID"):
+    env = {
+        key: value for key, value in os.environ.items()
+        if not key.startswith(("GIT_", "PASSWORD_STORE_"))
+    }
+    for name in ("GNUPGHOME", "GPG_AGENT_INFO", "GPG_TTY", "CODEX_SESSION_ID", "CODEX_THREAD_ID",
+                 "GH_TOKEN", "GITHUB_TOKEN"):
         env.pop(name, None)
     env.update(
         HOME=str(root),
@@ -47,6 +54,7 @@ def fixture_environment(root):
         GIT_CONFIG_NOSYSTEM="1",
         LC_ALL="C.UTF-8",
         TMPDIR=str(root / "tmp"),
+        PASSWORD_STORE_DIR=str(root / "password-store"),
     )
     Path(env["CODEX_HOME"]).mkdir()
     Path(env["TMPDIR"]).mkdir(mode=0o700)
@@ -114,6 +122,16 @@ def socket_for(home, env, kind):
     return Path(result.stdout.decode().strip())
 
 
+def check_fixture_socket_path(root, path):
+    # A nonstandard homedir must use its own directory or a hashed runtime directory.
+    assert root in path.parents or path.parent.name.startswith("d."), path
+
+
+def check_new_fixture_socket(root, path):
+    check_fixture_socket_path(root, path)
+    assert not path.exists() and not path.is_symlink(), path
+
+
 def setup_forwarding(root, env, agent_home):
     agent_env = env | {"GNUPGHOME": str(agent_home)}
     run(
@@ -126,17 +144,32 @@ def setup_forwarding(root, env, agent_home):
     )
     key_list = run([GPG, "--with-colons", "--list-keys"], agent_env).stdout.decode()
     fingerprint = next(row.split(":")[9] for row in key_list.splitlines() if row.startswith("fpr:"))
+    run(
+        [GPG, "--batch", "--pinentry-mode", "loopback", "--passphrase", PASSPHRASE,
+         "--quick-add-key", fingerprint, "cv25519", "encrypt", "1d"],
+        agent_env,
+    )
     public_key = run([GPG, "--export", fingerprint], agent_env).stdout
+
+    token_file = Path(env["PASSWORD_STORE_DIR"]) / "github" / "cli-token.gpg"
+    token_file.parent.mkdir(parents=True, mode=0o700)
+    run(
+        [GPG, "--batch", "--trust-model", "always", "--recipient", fingerprint,
+         "--output", str(token_file), "--encrypt"],
+        agent_env, data=FIXTURE_TOKEN,
+    )
 
     forward_home = root / ".gnupg-forward"
     forward_home.mkdir(mode=0o700)
     (forward_home / "gpg.conf").write_text("no-autostart\n", encoding="utf-8")
     forward_env = env | {"GNUPGHOME": str(forward_home)}
+    check_new_fixture_socket(root, socket_for(forward_home, env, "agent-socket"))
     run([GPG, "--batch", "--import"], forward_env, data=public_key)
     extra_socket = socket_for(agent_home, env, "agent-extra-socket")
     if not extra_socket.is_socket():
         raise AssertionError(f"fixture agent did not start its extra socket: {extra_socket}")
     forward_socket = socket_for(forward_home, env, "agent-socket")
+    check_new_fixture_socket(root, forward_socket)
     forward_socket.symlink_to(extra_socket)
     return fingerprint, agent_env, forward_env, forward_socket, extra_socket
 
@@ -174,16 +207,86 @@ def prompts(root):
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
 
 
-def assert_annotation(prompt, title=None):
-    assert "Request from a remote site" in prompt, prompt
+def assert_annotation(prompt, title=None, *, remote=True, operation="コミット署名"):
+    assert ("Request from a remote site" in prompt) == remote, prompt
     assert socket.gethostname() in prompt, prompt
-    assert "操作: コミット署名" in prompt, prompt
+    assert f"操作: {operation}" in prompt, prompt
     assert "Fixture Signing Key" in prompt, prompt
     assert len(prompt.splitlines()) > 3, prompt
     if title:
         assert any(title in line for line in prompt.splitlines()), prompt
     else:
         assert SESSION_TITLE not in prompt, prompt
+
+
+def exercise_decryption(root, env, agent_home, agent_env, forward_env):
+    for remote, source_env in ((False, agent_env), (True, forward_env)):
+        named_env = source_env | {"CODEX_SESSION_ID": SESSION_ID}
+        command = [str(GPG_CONTEXT), "decrypt", DECRYPT_OPERATION]
+
+        # Signing has used the same fixture agent; flush only its own cache.
+        run([GPGCONF, "--homedir", str(agent_home), "--reload", "gpg-agent"], env)
+        before = len(prompts(root))
+        result = run(command, named_env)
+        assert result.stdout == FIXTURE_TOKEN, result.stdout
+        assert len(prompts(root)) == before + 1
+        assert_annotation(prompts(root)[-1], SESSION_TITLE, remote=remote,
+                          operation=DECRYPT_OPERATION)
+        assert not list(Path(env["TMPDIR"]).iterdir())
+
+        # Consecutive normal decryptions may reuse the fixture agent's cache.
+        result = run(command, named_env)
+        assert result.stdout == FIXTURE_TOKEN, result.stdout
+        assert len(prompts(root)) == before + 1
+        assert not list(Path(env["TMPDIR"]).iterdir())
+
+        run([GPGCONF, "--homedir", str(agent_home), "--reload", "gpg-agent"], env)
+        before = len(prompts(root))
+        (root / "cancel").touch()
+        try:
+            canceled = run(command, named_env, check=False)
+        finally:
+            (root / "cancel").unlink()
+        assert canceled.returncode and not canceled.stdout, canceled
+        assert len(prompts(root)) == before + 1
+        assert_annotation(prompts(root)[-1], SESSION_TITLE, remote=remote,
+                          operation=DECRYPT_OPERATION)
+        assert not list(Path(env["TMPDIR"]).iterdir())
+
+
+def exercise_credential_helper(root, env, agent_home, agent_env, forward_env):
+    bin_dir = root / "fixture-bin"
+    bin_dir.mkdir()
+    native_gh = bin_dir / "native-gh"
+    native_gh.write_text("#!/bin/sh\nset -eu\ncat >/dev/null\n"
+                         "printf 'username=x-access-token\\npassword=%s\\n' \"$GH_TOKEN\"\n")
+    native_gh.chmod(0o700)
+    wrapper = bin_dir / "gh"
+    wrapper.write_text((REPO / "bin/gh").read_text().replace("/usr/bin/gh", str(native_gh)))
+    wrapper.chmod(0o700)
+    (bin_dir / "gpg-context").symlink_to(GPG_CONTEXT)
+    command = [GIT, "-c", "credential.helper=", "-c", f"credential.helper=!{wrapper} auth git-credential",
+               "credential", "fill"]
+    request = b"protocol=https\nhost=github.com\n\n"
+    for remote, source_env in ((False, agent_env), (True, forward_env)):
+        named_env = source_env | {"CODEX_SESSION_ID": SESSION_ID, "GIT_TERMINAL_PROMPT": "0"}
+        run([GPGCONF, "--homedir", str(agent_home), "--reload", "gpg-agent"], env)
+        before = len(prompts(root))
+        result = run(command, named_env, cwd=root, data=request)
+        assert b"password=" + FIXTURE_TOKEN in result.stdout, result.stdout
+        assert len(prompts(root)) == before + 1
+        assert_annotation(prompts(root)[-1], SESSION_TITLE, remote=remote,
+                          operation="GitHub トークンの復号（Git 認証）")
+        run([GPGCONF, "--homedir", str(agent_home), "--reload", "gpg-agent"], env)
+        before = len(prompts(root))
+        (root / "cancel").touch()
+        try:
+            canceled = run(command, named_env, cwd=root, data=request, check=False)
+        finally:
+            (root / "cancel").unlink()
+        assert canceled.returncode and not canceled.stdout, canceled
+        assert len(prompts(root)) == before + 1
+        assert not list(Path(env["TMPDIR"]).iterdir())
 
 
 def exercise(root, env, agent_home):
@@ -269,28 +372,36 @@ def exercise(root, env, agent_home):
 
     standard = create_repo(root, "standard-gpg", env, fingerprint, GPG_FORWARD)
     run([GIT, "config", "gpg.openpgp.program", str(GPG)], env, standard)
-    commit(standard, agent_env)
+    commit(standard, agent_env | {"CODEX_SESSION_ID": SESSION_ID})
     assert_signed(standard, agent_env)
-    assert "Fixture Signing Key" in prompts(root)[-1], prompts(root)[-1]
-    assert "操作: コミット署名" not in prompts(root)[-1], prompts(root)[-1]
-    print("All fixture signing scenarios passed")
+    assert_annotation(prompts(root)[-1], SESSION_TITLE, remote=False)
+    assert not list(Path(env["TMPDIR"]).iterdir())
+
+    exercise_decryption(root, env, agent_home, agent_env, forward_env)
+    exercise_credential_helper(root, env, agent_home, agent_env, forward_env)
+    print("All fixture signing and decryption scenarios passed")
 
 
 def main():
-    if not all((GPG, GPGCONF, GIT)):
-        raise SystemExit("git, gpg and gpgconf are required")
+    if not all((GPG, GPGCONF, GIT, shutil.which("pass"))):
+        raise SystemExit("git, gpg, gpgconf and pass are required")
     if not HELPER.is_file():
         raise SystemExit(f"Signing helper does not exist: {HELPER}")
+    if not GPG_CONTEXT.is_file():
+        raise SystemExit(f"GPG context helper does not exist: {GPG_CONTEXT}")
     with tempfile.TemporaryDirectory(prefix="signed-commit-") as directory:
         root = Path(directory)
         env = fixture_environment(root)
         agent_home = make_agent(root, env)
+        for kind in ("agent-socket", "agent-extra-socket"):
+            check_new_fixture_socket(root, socket_for(agent_home, env, kind))
         try:
             exercise(root, env, agent_home)
         finally:
             forward_home = root / ".gnupg-forward"
             if forward_home.exists():
                 forward_socket = socket_for(forward_home, env, "agent-socket")
+                check_fixture_socket_path(root, forward_socket)
                 forward_socket.unlink(missing_ok=True)
                 run([GPGCONF, "--homedir", str(forward_home), "--remove-socketdir"], env, check=False)
             run([GPGCONF, "--homedir", str(agent_home), "--kill", "gpg-agent"], env, check=False)

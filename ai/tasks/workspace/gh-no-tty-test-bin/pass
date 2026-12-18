@@ -3,15 +3,35 @@ set -eu
 
 printf '%s\n' "${PASSWORD_STORE_GPG_OPTS-unset}" >> "$TEST_LOG"
 printf 'GPG_TTY=%s\n' "${GPG_TTY-unset}" >> "$TEST_LOG"
+printf 'PASS_COMMAND=%s\n' "${1:-}" >> "$TEST_LOG"
 if [ -t 0 ]; then
     echo 'PASS_STDIN=tty' >> "$TEST_LOG"
 else
     echo 'PASS_STDIN=not-a-tty' >> "$TEST_LOG"
 fi
 
-if [ "${PASS_RESULT:-success}" = "failure" ]; then
-    echo 'fake pass failure' >&2
-    exit 2
+if [ "${1:-}" = "insert" ]; then
+    cat >/dev/null
+    exit 0
 fi
+
+case "${PASS_RESULT:-success}" in
+    failure)
+        echo 'fake pass failure' >&2
+        exit 2
+        ;;
+    partial-failure)
+        echo 'fake-token'
+        echo 'fake pass failure' >&2
+        exit 2
+        ;;
+    multiline)
+        printf '%s\n' 'fake-token' 'fixture note'
+        exit 0
+        ;;
+    empty)
+        exit 0
+        ;;
+esac
 
 printf '%s\n' 'fake-token'

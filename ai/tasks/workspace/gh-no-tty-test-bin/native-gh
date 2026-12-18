@@ -1,0 +1,15 @@
+#!/bin/sh
+set -eu
+
+case "${1:-} ${2:-} ${3:-}" in
+    'auth git-credential get')
+        cat >/dev/null
+        printf 'username=x-access-token\npassword=%s\n' "$GH_TOKEN"
+        ;;
+    '--version  ')
+        printf '%s\n' 'gh version fixture'
+        ;;
+    *)
+        test -n "$GH_TOKEN"
+        ;;
+esac
